@@ -4,7 +4,7 @@ A safe, human-approved analytics application that converts business questions in
 
 The project uses FastAPI, Streamlit, LangGraph, MySQL, MySQL Connector/Python, SQLGlot, Plotly, and OpenAI.
 
-Current migration: MySQL 8.4
+**Current implementation:** MySQL 8.4 on the `main` branch. The database migration follows the v0.3.0 release.
 
 ## Project overview
 
@@ -36,7 +36,7 @@ Users can enter business questions such as:
 - Identify unusual monthly changes.
 - Rank products, regions, or categories.
 
-The language model creates a structured analysis plan and generates MySQL SQL based on the available schema and business rules.
+The language model creates a structured analysis plan and generates MySQL-compatible SQL based on the available schema and business rules.
 
 ### Multi-question support
 
@@ -60,7 +60,7 @@ Supported analysis patterns include:
 
 Generated SQL must pass several checks before it can be executed.
 
-The validator checks that:
+SQLGlot parses and validates queries using the MySQL dialect. The validator checks that:
 
 - The input contains one SQL statement.
 - The query is a read-only `SELECT` statement.
@@ -92,17 +92,17 @@ If the user rejects the SQL, no query is executed. Optional feedback can be prov
 
 ### Read-only database access
 
-Analytics queries run through a dedicated MySQL role named `bi_reader`.
+Analytics queries run through a dedicated MySQL user named `bi_reader`.
 
-This role has:
+This account has:
 
 - Read-only transactions enabled
 - No permission to create or modify tables
 - Access only to approved analytics tables
-- A five-second statement timeout
+- A configurable five-second SELECT execution timeout (`max_execution_time`)
 - A maximum application result limit
 
-The application also starts every analytics query inside a read-only transaction.
+The application uses MySQL Connector/Python to access the database and starts each analytics query inside a read-only transaction. SQL is revalidated immediately before execution.
 
 This provides protection at both the application and database levels.
 
@@ -136,7 +136,7 @@ The original deterministic regional-revenue chart is also preserved, including u
 
 ### MySQL-backed workflow persistence
 
-LangGraph workflow checkpoints are stored in MySQL.
+LangGraph workflow checkpoints are stored in MySQL using `langgraph-checkpoint-mysql` and its synchronous PyMySQL driver. Application queries and analysis history use MySQL Connector/Python.
 
 This means an analysis waiting for approval can survive:
 
@@ -155,7 +155,7 @@ Workflow state uses a dedicated MySQL account named `bi_agent`.
 
 The `bi_agent` account:
 
-- Owns the `agent_state` schema
+- Has privileges restricted to the `agent_state` database
 - Can store LangGraph checkpoints
 - Can store analysis-history records
 - Cannot read the retail analytics tables in the `bi_copilot` database
@@ -260,17 +260,16 @@ Answer, findings, data, history, and exports
 ### Agent workflow
 
 - LangGraph
-- LangChain OpenAI
-- OpenAI structured output
-- MySQL LangGraph checkpointer
-- LangSmith integration
+- OpenAI Python SDK with structured outputs
+- LangGraph MySQL checkpointer (`langgraph-checkpoint-mysql`)
+- Optional LangSmith tracing configuration
 
 ### Database
 
 - MySQL 8.4
-- MySQL Connector/Python
-- PyMySQL (LangGraph checkpoint driver)
-- SQLGlot
+- MySQL Connector/Python for analytics queries, schema discovery, data seeding, and analysis history
+- SQLGlot for MySQL SQL parsing and safety validation
+- PyMySQL for LangGraph checkpoints
 
 ### User interface
 
@@ -294,6 +293,7 @@ agentic-bi-copilot/
 ├── scripts/
 │   ├── init_database.sql
 │   ├── init_agent_state.sql
+│   ├── retail_schema.sql
 │   ├── run_agent_demo.py
 │   └── seed_database.py
 ├── src/
@@ -316,13 +316,22 @@ agentic-bi-copilot/
 │       ├── services/
 │       │   ├── analysis.py
 │       │   ├── charts.py
+│       │   ├── evaluation.py
+│       │   ├── evaluation_report.py
+│       │   ├── evaluation_runner.py
+│       │   ├── evaluation_suite.py
 │       │   ├── exports.py
 │       │   ├── llm.py
 │       │   ├── manual_pipeline.py
 │       │   ├── question_catalog.py
-│       │   └── run_history.py
+│       │   ├── run_history.py
+│       │   └── safety_evaluation.py
 │       ├── config.py
 │       └── schemas.py
+├── artifacts/
+│   ├── coverage.json
+│   ├── evaluation_report.json
+│   └── safety_evaluation_report.json
 ├── tests/
 │   ├── evaluation/
 │   ├── integration/
@@ -340,7 +349,7 @@ agentic-bi-copilot/
 
 The project includes a deterministic synthetic retail dataset.
 
-The seed script recreates these six tables:
+The seed script recreates these six tables using plain SQL defined in `scripts/retail_schema.sql` and inserts the data with MySQL Connector/Python:
 
 | Table | Purpose | Seeded rows |
 |---|---|---:|
@@ -396,6 +405,16 @@ Do not place a real API key inside `.env.example`.
 
 The `.env` file is ignored by Git and should remain local.
 
+For an existing checkout, pull the latest `main` branch and run `uv sync` again.
+Update these three settings in your existing `.env` file, keeping your OpenAI
+API key and model settings:
+
+```env
+DATABASE_URL=mysql://bi_reader:local_reader_password@localhost:3306/bi_copilot
+DATABASE_ADMIN_URL=mysql://bi_admin:local_admin_password@localhost:3306/bi_copilot
+CHECKPOINT_DATABASE_URL=mysql://bi_agent:local_agent_password@localhost:3306/agent_state
+```
+
 ### 4. Start MySQL
 
 Make sure Docker Desktop is running, and then run:
@@ -414,11 +433,13 @@ The MySQL service should report a healthy status.
 
 ### 5. Initialize MySQL
 
-Docker initializes the analytics database, reader account, and separate agent
-state database on first startup. This migration uses a fresh MySQL volume.
-Existing PostgreSQL checkpoint and history data require a separate migration.
+Docker initializes two MySQL databases (`bi_copilot` and `agent_state`) and their restricted user accounts on first startup. The MySQL service uses port `3306` and the named volume `mysql_data`. FastAPI creates the LangGraph checkpoint and analysis history tables when it starts.
+
+The migration uses a separate MySQL volume. Existing PostgreSQL checkpoint and history data require a separate data migration.
 
 ### 6. Seed the retail dataset
+
+The following command recreates the six synthetic retail tables. Rerunning it replaces the existing contents of those tables.
 
 ```bash
 uv run python scripts/seed_database.py
@@ -579,31 +600,29 @@ Important settings include:
 | Variable | Purpose |
 |---|---|
 | `APP_ENV` | Application environment |
-| `DATABASE_URL` | Read-only analytics database connection |
-| `DATABASE_ADMIN_URL` | Administrative connection used for database setup and seeding |
-| `CHECKPOINT_DATABASE_URL` | MySQL connection used for workflow checkpoints and run history |
+| `DATABASE_URL` | MySQL Connector/Python connection to `bi_copilot` as `bi_reader` |
+| `DATABASE_ADMIN_URL` | MySQL Connector/Python connection to `bi_copilot` as `bi_admin` for seeding |
+| `CHECKPOINT_DATABASE_URL` | MySQL connection to `agent_state` as `bi_agent` for workflow checkpoints and history |
 | `API_BASE_URL` | FastAPI URL used by Streamlit |
 | `OPENAI_API_KEY` | OpenAI API key |
 | `MODEL_NAME` | Model used for planning, SQL generation, and result analysis |
-| `LANGSMITH_TRACING` | Enables or disables LangSmith tracing |
+| `LANGSMITH_TRACING` | Optional LangSmith tracing setting |
 | `LANGSMITH_API_KEY` | Optional LangSmith API key |
 | `LANGSMITH_PROJECT` | LangSmith project name |
 | `MAX_RESULT_ROWS` | Maximum rows returned by an analytics query |
-| `SQL_STATEMENT_TIMEOUT_MS` | SQL execution timeout |
+| `SQL_STATEMENT_TIMEOUT_MS` | MySQL SELECT execution timeout in milliseconds (default: 5000) |
 | `DATA_AS_OF_DATE` | Last date available in the sample dataset |
 
 The passwords included in `.env.example` are local development values only. Use strong secrets in any deployed environment.
 
-## Database roles
+## Database users
 
 ### `bi_admin`
 
 Used for:
 
-- Database initialization
-- Table creation
-- Dataset seeding
-- Local administration
+- Creating and seeding the retail tables
+- Managing the `bi_copilot` database
 
 The running analytics application should not use this account for user-generated queries.
 
@@ -612,9 +631,9 @@ The running analytics application should not use this account for user-generated
 Used for:
 
 - Validated analytics queries
-- Read-only access to approved retail tables
+- SELECT access to the `bi_copilot` database
 
-This account cannot modify the database.
+The application additionally restricts queries to the six approved retail tables. This account has no write privileges.
 
 ### `bi_agent`
 
@@ -629,10 +648,18 @@ This account is restricted to the `agent_state` schema and cannot read the retai
 
 ## Testing
 
-Make sure MySQL is running before executing the complete test suite:
+The project collects 150 automated tests, including 110 unit tests. Unit tests can be run without a live MySQL database:
+
+```bash
+uv run pytest tests/unit -q
+```
+
+Before running the complete suite, start MySQL, wait for it to become healthy, and seed the database:
 
 ```bash
 docker compose up -d mysql
+docker compose ps
+uv run python scripts/seed_database.py
 ```
 
 Run lint checks:
@@ -647,7 +674,7 @@ Run all tests:
 uv run pytest -q
 ```
 
-At version `v0.2.0`, the complete suite contains **110 passing tests**.
+The MySQL migration passed all 110 unit tests and Ruff checks. Live MySQL integration tests remain to be verified.
 
 Run a specific test file:
 
@@ -694,7 +721,19 @@ The test suite covers:
 
 ## Evaluation results
 
-The saved reports below are historical PostgreSQL v0.3.0 results. Rerun the evaluation and safety benchmarks against MySQL before reporting migration performance.
+### Current MySQL migration verification
+
+| Check | Result |
+|---|---:|
+| Unit tests | **110/110 passed** |
+| SQL safety benchmark (MySQL dialect) | **20/20 unsafe queries blocked** |
+| Reference SQL validation | **12/12 accepted** |
+| Ruff code quality checks | **Passed** |
+| Live MySQL integration, analytics accuracy, latency, and coverage | Pending verification |
+
+### Historical release benchmark (v0.3.0)
+
+The stored reports were produced on the PostgreSQL implementation before the migration. The analytics accuracy, latency, and coverage figures below apply to that release.
 
 The project includes repeatable benchmarks for analytics accuracy, SQL
 safety, processing time, and backend test coverage.
@@ -710,7 +749,7 @@ These results apply to the fixed evaluation dataset and environment used by
 this project. They do not represent guaranteed accuracy or response time for
 every possible question, dataset, model, or deployment environment.
 
-Generated reports are stored in:
+Historical release reports are stored in:
 
 - [Analytics evaluation report](artifacts/evaluation_report.json)
 - [SQL safety evaluation report](artifacts/safety_evaluation_report.json)
@@ -726,14 +765,15 @@ docker compose up -d mysql
 
 uv run python -m \
   agentic_bi_copilot.services.evaluation_report \
-  --output artifacts/evaluation_report.json
+  --output artifacts/mysql_evaluation_report.json
 ```
 
 ### Run the SQL safety evaluation
 
 ```bash
 uv run python -m \
-  agentic_bi_copilot.services.safety_evaluation
+  agentic_bi_copilot.services.safety_evaluation \
+  --output artifacts/mysql_safety_evaluation_report.json
 ```
 
 ### Measure backend test coverage
@@ -742,7 +782,7 @@ uv run python -m \
 uv run pytest \
   --cov=agentic_bi_copilot \
   --cov-report=term-missing \
-  --cov-report=json:artifacts/coverage.json \
+  --cov-report=json:artifacts/mysql_coverage.json \
   -q
 ```
 
@@ -830,7 +870,16 @@ Current limitations include:
 
 ## Version history
 
-### v0.3.0
+### MySQL migration (current main branch)
+
+- Migrated the relational database to MySQL 8.4.
+- Replaced SQLAlchemy with MySQL Connector/Python and plain SQL.
+- Converted SQLGlot validation, LLM prompts, and reference queries to the MySQL dialect.
+- Moved LangGraph checkpoints and run history into a separate MySQL database.
+- Updated Docker Compose, schema initialization, seeding, and integration tests.
+- Verified 110 unit tests and all 20 MySQL SQL safety benchmark cases.
+
+### v0.3.0 (prior PostgreSQL release)
 
 - Added a 12-question analytics evaluation suite with reference SQL.
 - Added exact-result comparison and reproducible JSON reports.
@@ -842,7 +891,7 @@ Current limitations include:
 
 ### v0.2.0
 
-- Added MySQL-backed LangGraph checkpoints.
+- Added PostgreSQL-backed LangGraph checkpoints.
 - Added restart-safe approval workflows.
 - Added an isolated `bi_agent` persistence account.
 - Added saved analysis history.
@@ -893,5 +942,4 @@ The latest completed release is:
 v0.3.0
 ```
 
-It adds reproducible analytics evaluation, SQL safety benchmarking,
-processing-time measurement, and backend coverage reporting.
+This release introduced reproducible analytics evaluation, SQL safety benchmarking, processing-time measurement, and backend coverage reporting. The current `main` branch contains the subsequent MySQL migration.
