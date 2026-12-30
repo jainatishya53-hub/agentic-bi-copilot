@@ -11,15 +11,13 @@ class Settings(BaseSettings):
 
     # Read-only connection used for business queries.
     database_url: str = (
-        "postgresql+psycopg://bi_reader:change-me@localhost:5432/bi_copilot"
+        "mysql://bi_reader:change-me@localhost:3306/bi_copilot"
     )
 
     # Writable connection used only for LangGraph checkpoints.
     checkpoint_database_url: str = (
-        "postgresql://bi_agent:change-me@localhost:5432/bi_copilot"
+        "mysql://bi_agent:change-me@localhost:3306/agent_state"
     )
-    checkpoint_pool_min_size: int = 1
-    checkpoint_pool_max_size: int = 5
 
     # Language model settings.
     openai_api_key: str = ""

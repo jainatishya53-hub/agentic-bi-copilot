@@ -1,14 +1,10 @@
 SELECT
-    DATE_TRUNC('month', order_date)::date AS month,
+    CAST(DATE_FORMAT(order_date, '%Y-%m-01') AS DATE) AS month,
     COUNT(*) AS total_orders,
-    COUNT(*) FILTER (
-        WHERE status = 'cancelled'
-    ) AS cancelled_orders,
+    SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled_orders,
     ROUND(
         (
-            COUNT(*) FILTER (
-                WHERE status = 'cancelled'
-            ) * 100.0
+            SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) * 100.0
         ) / NULLIF(COUNT(*), 0),
         2
     ) AS cancellation_rate_pct
@@ -16,7 +12,7 @@ FROM orders
 WHERE order_date >= DATE '2026-02-01'
   AND order_date < DATE '2026-08-01'
 GROUP BY
-    DATE_TRUNC('month', order_date)::date
+    CAST(DATE_FORMAT(order_date, '%Y-%m-01') AS DATE)
 ORDER BY
     month
 LIMIT 500;

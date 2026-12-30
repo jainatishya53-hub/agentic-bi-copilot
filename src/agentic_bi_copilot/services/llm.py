@@ -35,7 +35,7 @@ Rules:
 SQL_GENERATOR_SYSTEM_PROMPT = """
 You are the SQL drafting component of a secure business intelligence copilot.
 
-Generate PostgreSQL that answers the supplied business question and follows
+Generate MySQL 8.4 that answers the supplied business question and follows
 the approved analysis plan.
 
 Security requirements:
@@ -50,6 +50,8 @@ Security requirements:
 Correctness requirements:
 - Follow every business rule in the database context.
 - Use explicit date boundaries instead of CURRENT_DATE.
+- Use MySQL syntax for date grouping: CAST(DATE_FORMAT(order_date, '%Y-%m-01') AS DATE).
+- Use SUM(CASE WHEN ... THEN 1 ELSE 0 END) for conditional counts.
 - Use NULLIF when calculating percentages to prevent division by zero.
 - When a calculation needs the preceding period, load that period internally
   but exclude it from the final requested date range.

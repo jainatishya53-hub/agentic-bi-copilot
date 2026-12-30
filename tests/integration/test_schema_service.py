@@ -25,8 +25,8 @@ def test_returns_product_schema() -> None:
 
     assert schema.name == "products"
     assert columns["product_id"].primary_key
-    assert columns["name"].data_type == "VARCHAR(120)"
-    assert columns["unit_price"].data_type == "NUMERIC(12, 2)"
+    assert columns["name"].data_type == "varchar(120)"
+    assert columns["unit_price"].data_type == "decimal(12,2)"
 
 
 def test_returns_expected_relationships() -> None:

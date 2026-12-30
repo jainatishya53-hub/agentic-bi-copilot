@@ -1,12 +1,10 @@
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from psycopg.rows import dict_row
-from psycopg.types.json import Jsonb
-
-from agentic_bi_copilot.agent.persistence import get_checkpoint_pool
+from agentic_bi_copilot.database.connection import history_connection
 
 RunStatus = Literal[
     "awaiting_approval",
@@ -36,22 +34,20 @@ class RunHistoryRecord:
 def setup_run_history_table() -> None:
     """Create the analysis history table when it does not exist."""
 
-    pool = get_checkpoint_pool()
-
-    with pool.connection() as connection:
+    with history_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS agent_state.analysis_runs (
-                    thread_id TEXT PRIMARY KEY,
+                    thread_id VARCHAR(255) PRIMARY KEY,
                     question TEXT NOT NULL,
                     status TEXT NOT NULL,
-                    source_thread_id TEXT NULL,
-                    approval JSONB NULL,
-                    result JSONB NULL,
+                    source_thread_id VARCHAR(255) NULL,
+                    approval JSON NULL,
+                    result JSON NULL,
                     error TEXT NULL,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+                    updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
 
                     CONSTRAINT ck_analysis_runs_question_length
                         CHECK (
@@ -77,20 +73,17 @@ def setup_run_history_table() -> None:
                 """
             )
 
-            # This safely updates databases created before approval storage.
             cursor.execute(
-                """
-                ALTER TABLE agent_state.analysis_runs
-                ADD COLUMN IF NOT EXISTS approval JSONB NULL
-                """
+                """SELECT COUNT(*) FROM information_schema.STATISTICS
+                   WHERE TABLE_SCHEMA = DATABASE()
+                     AND TABLE_NAME = 'analysis_runs'
+                     AND INDEX_NAME = 'ix_analysis_runs_updated_at'"""
             )
-
-            cursor.execute(
-                """
-                CREATE INDEX IF NOT EXISTS ix_analysis_runs_updated_at
-                ON agent_state.analysis_runs(updated_at DESC)
-                """
-            )
+            if not cursor.fetchone()[0]:
+                cursor.execute(
+                    "CREATE INDEX ix_analysis_runs_updated_at "
+                    "ON agent_state.analysis_runs(updated_at DESC)"
+                )
 
         connection.commit()
 
@@ -103,10 +96,8 @@ def create_run(
 ) -> RunHistoryRecord:
     """Create a history record for a new analysis run."""
 
-    pool = get_checkpoint_pool()
-
-    with pool.connection() as connection:
-        with connection.cursor(row_factory=dict_row) as cursor:
+    with history_connection() as connection:
+        with connection.cursor(dictionary=True) as cursor:
             cursor.execute(
                 """
                 INSERT INTO agent_state.analysis_runs (
@@ -116,16 +107,6 @@ def create_run(
                     source_thread_id
                 )
                 VALUES (%s, %s, %s, %s)
-                RETURNING
-                    thread_id,
-                    question,
-                    status,
-                    source_thread_id,
-                    approval,
-                    result,
-                    error,
-                    created_at,
-                    updated_at
                 """,
                 (
                     thread_id,
@@ -135,6 +116,10 @@ def create_run(
                 ),
             )
 
+            cursor.execute(
+                "SELECT * FROM agent_state.analysis_runs WHERE thread_id = %s",
+                (thread_id,),
+            )
             row = cursor.fetchone()
 
         connection.commit()
@@ -155,12 +140,11 @@ def update_run(
 ) -> RunHistoryRecord:
     """Update the status and stored information for an analysis run."""
 
-    stored_approval = Jsonb(approval) if approval is not None else None
-    stored_result = Jsonb(result) if result is not None else None
-    pool = get_checkpoint_pool()
+    stored_approval = json.dumps(approval) if approval is not None else None
+    stored_result = json.dumps(result) if result is not None else None
 
-    with pool.connection() as connection:
-        with connection.cursor(row_factory=dict_row) as cursor:
+    with history_connection() as connection:
+        with connection.cursor(dictionary=True) as cursor:
             cursor.execute(
                 """
                 UPDATE agent_state.analysis_runs
@@ -169,18 +153,8 @@ def update_run(
                     approval = COALESCE(%s, approval),
                     result = %s,
                     error = %s,
-                    updated_at = NOW()
+                    updated_at = CURRENT_TIMESTAMP(6)
                 WHERE thread_id = %s
-                RETURNING
-                    thread_id,
-                    question,
-                    status,
-                    source_thread_id,
-                    approval,
-                    result,
-                    error,
-                    created_at,
-                    updated_at
                 """,
                 (
                     status,
@@ -191,6 +165,10 @@ def update_run(
                 ),
             )
 
+            cursor.execute(
+                "SELECT * FROM agent_state.analysis_runs WHERE thread_id = %s",
+                (thread_id,),
+            )
             row = cursor.fetchone()
 
         connection.commit()
@@ -204,11 +182,9 @@ def update_run(
 def get_run(thread_id: str) -> RunHistoryRecord | None:
     """Return one analysis run or None when it does not exist."""
 
-    pool = get_checkpoint_pool()
-
     with (
-        pool.connection() as connection,
-        connection.cursor(row_factory=dict_row) as cursor,
+        history_connection() as connection,
+        connection.cursor(dictionary=True) as cursor,
     ):
         cursor.execute(
             """
@@ -242,11 +218,9 @@ def list_runs(limit: int = 20) -> list[RunHistoryRecord]:
     if limit < 1 or limit > 100:
         raise ValueError("History limit must be between 1 and 100.")
 
-    pool = get_checkpoint_pool()
-
     with (
-        pool.connection() as connection,
-        connection.cursor(row_factory=dict_row) as cursor,
+        history_connection() as connection,
+        connection.cursor(dictionary=True) as cursor,
     ):
         cursor.execute(
             """
@@ -275,9 +249,7 @@ def list_runs(limit: int = 20) -> list[RunHistoryRecord]:
 def delete_run(thread_id: str) -> bool:
     """Delete an analysis history record."""
 
-    pool = get_checkpoint_pool()
-
-    with pool.connection() as connection:
+    with history_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
@@ -301,6 +273,11 @@ def _build_run_record(
 
     approval = row.get("approval")
     result = row.get("result")
+
+    if isinstance(approval, str):
+        approval = json.loads(approval)
+    if isinstance(result, str):
+        result = json.loads(result)
 
     if approval is not None and not isinstance(approval, dict):
         raise TypeError("Stored approval must be a JSON object.")

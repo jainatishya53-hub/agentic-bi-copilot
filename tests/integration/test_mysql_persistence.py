@@ -7,7 +7,7 @@ from agentic_bi_copilot.agent import nodes
 from agentic_bi_copilot.agent.graph import build_agent_graph
 from agentic_bi_copilot.agent.persistence import (
     close_checkpoint_pool,
-    get_postgres_checkpointer,
+    get_mysql_checkpointer,
     setup_checkpoint_database,
 )
 from agentic_bi_copilot.agent.state import AgentState
@@ -146,7 +146,7 @@ def replace_external_workflow_steps(
 def test_paused_workflow_resumes_after_restart(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Confirm that PostgreSQL preserves a paused workflow."""
+    """Confirm that MySQL preserves a paused workflow."""
 
     replace_external_workflow_steps(monkeypatch)
     setup_checkpoint_database()
@@ -159,7 +159,7 @@ def test_paused_workflow_resumes_after_restart(
     }
 
     try:
-        first_checkpointer = get_postgres_checkpointer()
+        first_checkpointer = get_mysql_checkpointer()
         first_graph = build_agent_graph(
             checkpointer=first_checkpointer,
         )
@@ -175,7 +175,7 @@ def test_paused_workflow_resumes_after_restart(
         close_checkpoint_pool()
 
         # A new pool and graph simulate a fresh API process.
-        second_checkpointer = get_postgres_checkpointer()
+        second_checkpointer = get_mysql_checkpointer()
         second_graph = build_agent_graph(
             checkpointer=second_checkpointer,
         )
@@ -196,6 +196,6 @@ def test_paused_workflow_resumes_after_restart(
         assert completed["answer"] == "North is an available region."
     finally:
         # Remove this test thread so test data does not accumulate.
-        checkpointer = get_postgres_checkpointer()
+        checkpointer = get_mysql_checkpointer()
         checkpointer.delete_thread(thread_id)
         close_checkpoint_pool()

@@ -2,8 +2,6 @@ from dataclasses import dataclass
 from time import perf_counter
 from typing import Any
 
-from sqlalchemy import text
-
 from agentic_bi_copilot.config import get_settings
 from agentic_bi_copilot.database.connection import database_connection
 from agentic_bi_copilot.security.sql_validator import (
@@ -50,17 +48,19 @@ def _run_readonly_query(
     fetch_limit: int,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Run SQL inside a read-only database transaction."""
-    with database_connection() as connection, connection.begin():
-        connection.execute(text("SET TRANSACTION READ ONLY"))
-
-        # Stop queries that take longer than the configured time.
-        connection.execute(
-            text(f"SET LOCAL statement_timeout = '{statement_timeout_ms}ms'")
-        )
-
-        result = connection.execute(text(sql))
-        columns = list(result.keys())
-        rows = [dict(row) for row in result.mappings().fetchmany(fetch_limit)]
+    with database_connection() as connection:
+        with connection.cursor(dictionary=True) as cursor:
+            cursor.execute(
+                "SET SESSION max_execution_time = %s", (statement_timeout_ms,)
+            )
+            connection.start_transaction(readonly=True)
+            cursor.execute(sql)
+            columns = list(cursor.column_names)
+            rows = cursor.fetchmany(fetch_limit)
+            # Drain any remaining rows before closing the unbuffered cursor.
+            while cursor.fetchmany(fetch_limit):
+                pass
+        connection.rollback()
 
     return columns, rows
 

@@ -1,6 +1,6 @@
 WITH monthly_revenue AS (
     SELECT
-        DATE_TRUNC('month', o.order_date)::date AS month,
+        CAST(DATE_FORMAT(o.order_date, '%Y-%m-01') AS DATE) AS month,
         r.name AS region,
         ROUND(
             SUM(oi.quantity * oi.unit_price),
@@ -17,7 +17,7 @@ WITH monthly_revenue AS (
       AND o.order_date >= DATE '2026-01-01'
       AND o.order_date < DATE '2026-08-01'
     GROUP BY
-        DATE_TRUNC('month', o.order_date)::date,
+        CAST(DATE_FORMAT(o.order_date, '%Y-%m-01') AS DATE),
         r.name
 ),
 revenue_with_previous_month AS (

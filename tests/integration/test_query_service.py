@@ -2,7 +2,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from sqlalchemy.exc import DBAPIError
+from mysql.connector import Error
 
 from agentic_bi_copilot.database.query_service import (
     ResultLimitExceededError,
@@ -53,12 +53,12 @@ def test_reference_revenue_query() -> None:
 def test_rejects_results_above_row_limit() -> None:
     with pytest.raises(ResultLimitExceededError):
         execute_readonly_query(
-            "SELECT value FROM generate_series(1, 501) AS value"
+            "SELECT customer_id FROM customers LIMIT 501"
         )
 
 
 def test_database_blocks_write_query() -> None:
-    with pytest.raises(DBAPIError):
+    with pytest.raises(Error):
         execute_readonly_query(
             "CREATE TABLE forbidden_test_table(id integer)"
         )
