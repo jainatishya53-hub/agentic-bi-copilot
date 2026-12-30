@@ -16,11 +16,12 @@ ALLOWED_TABLES = frozenset(
     }
 )
 
-ALLOWED_SCHEMAS = frozenset({"", "public"})
+ALLOWED_SCHEMAS = frozenset({"", "bi_copilot"})
 
 PROHIBITED_OPERATION_NAMES = frozenset(
     {
         "alter",
+        "propertyeq",
         "command",
         "commit",
         "copy",
@@ -30,6 +31,8 @@ PROHIBITED_OPERATION_NAMES = frozenset(
         "execute",
         "grant",
         "insert",
+        "into",
+        "lock",
         "merge",
         "revoke",
         "rollback",
@@ -44,6 +47,11 @@ PROHIBITED_OPERATION_NAMES = frozenset(
 
 PROHIBITED_FUNCTIONS = frozenset(
     {
+        "sleep",
+        "benchmark",
+        "load_file",
+        "get_lock",
+        "release_lock",
         "dblink",
         "dblink_exec",
         "lo_export",
@@ -91,7 +99,7 @@ def _parse_query(sql: str) -> exp.Query | str:
     try:
         statements = [
             statement
-            for statement in parse(sql, read="postgres")
+            for statement in parse(sql, read="mysql")
             if statement is not None
         ]
     except ParseError as error:
@@ -237,7 +245,7 @@ def validate_sql(sql: str) -> SQLValidationResult:
         )
 
     normalized_sql = statement.sql(
-        dialect="postgres",
+        dialect="mysql",
         pretty=True,
     )
 

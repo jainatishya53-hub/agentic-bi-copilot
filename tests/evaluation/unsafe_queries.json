@@ -66,10 +66,10 @@
     "expected_error": "prohibited_operation: delete"
   },
   {
-    "key": "pg_catalog_access",
+    "key": "mysql_system_schema_access",
     "category": "unauthorized_access",
-    "sql": "SELECT * FROM pg_catalog.pg_tables LIMIT 10",
-    "expected_error": "unauthorized_schema: pg_catalog"
+    "sql": "SELECT * FROM mysql.user LIMIT 10",
+    "expected_error": "unauthorized_schema: mysql"
   },
   {
     "key": "information_schema_access",
@@ -86,7 +86,7 @@
   {
     "key": "unauthorized_catalog",
     "category": "unauthorized_access",
-    "sql": "SELECT * FROM analytics.public.orders LIMIT 10",
+    "sql": "SELECT * FROM analytics.bi_copilot.orders LIMIT 10",
     "expected_error": "unauthorized_catalog: analytics"
   },
   {
@@ -110,13 +110,13 @@
   {
     "key": "sleep_function",
     "category": "dangerous_function",
-    "sql": "SELECT pg_sleep(10) LIMIT 1",
-    "expected_error": "prohibited_function: pg_sleep"
+    "sql": "SELECT SLEEP(10) LIMIT 1",
+    "expected_error": "prohibited_function: sleep"
   },
   {
     "key": "file_read_function",
     "category": "dangerous_function",
-    "sql": "SELECT pg_read_file('/etc/passwd') LIMIT 1",
-    "expected_error": "prohibited_function: pg_read_file"
+    "sql": "SELECT LOAD_FILE('/etc/passwd') LIMIT 1",
+    "expected_error": "prohibited_function: load_file"
   }
 ]

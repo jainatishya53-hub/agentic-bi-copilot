@@ -1,5 +1,5 @@
 SELECT
-    DATE_TRUNC('month', o.order_date)::date AS month,
+    CAST(DATE_FORMAT(o.order_date, '%Y-%m-01') AS DATE) AS month,
     ROUND(
         SUM(oi.quantity * oi.unit_price),
         2
@@ -11,7 +11,7 @@ WHERE o.status = 'completed'
   AND o.order_date >= DATE '2026-02-01'
   AND o.order_date < DATE '2026-08-01'
 GROUP BY
-    DATE_TRUNC('month', o.order_date)::date
+    CAST(DATE_FORMAT(o.order_date, '%Y-%m-01') AS DATE)
 ORDER BY
     month
 LIMIT 500;

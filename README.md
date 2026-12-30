@@ -1,10 +1,10 @@
 # Agentic Analytics and Business Intelligence Copilot
 
-A safe, human-approved analytics application that converts business questions into SQL, validates the generated query, asks for approval, runs it against PostgreSQL, and presents the results as business insights and charts.
+A safe, human-approved analytics application that converts business questions into SQL, validates the generated query, asks for approval, runs it against MySQL, and presents the results as business insights and charts.
 
-The project uses FastAPI, Streamlit, LangGraph, PostgreSQL, SQLAlchemy, SQLGlot, Plotly, and OpenAI.
+The project uses FastAPI, Streamlit, LangGraph, MySQL, MySQL Connector/Python, SQLGlot, Plotly, and OpenAI.
 
-Current version: **v0.2.0**
+Current migration: MySQL 8.4
 
 ## Project overview
 
@@ -36,7 +36,7 @@ Users can enter business questions such as:
 - Identify unusual monthly changes.
 - Rank products, regions, or categories.
 
-The language model creates a structured analysis plan and generates PostgreSQL SQL based on the available schema and business rules.
+The language model creates a structured analysis plan and generates MySQL SQL based on the available schema and business rules.
 
 ### Multi-question support
 
@@ -92,7 +92,7 @@ If the user rejects the SQL, no query is executed. Optional feedback can be prov
 
 ### Read-only database access
 
-Analytics queries run through a dedicated PostgreSQL role named `bi_reader`.
+Analytics queries run through a dedicated MySQL role named `bi_reader`.
 
 This role has:
 
@@ -134,9 +134,9 @@ If the requested chart columns are unavailable, the application safely falls bac
 
 The original deterministic regional-revenue chart is also preserved, including unusual-decline markers.
 
-### PostgreSQL-backed workflow persistence
+### MySQL-backed workflow persistence
 
-LangGraph workflow checkpoints are stored in PostgreSQL.
+LangGraph workflow checkpoints are stored in MySQL.
 
 This means an analysis waiting for approval can survive:
 
@@ -151,14 +151,14 @@ Checkpoint data is stored in the separate `agent_state` schema.
 
 ### Isolated persistence account
 
-Workflow state uses a dedicated PostgreSQL account named `bi_agent`.
+Workflow state uses a dedicated MySQL account named `bi_agent`.
 
 The `bi_agent` account:
 
 - Owns the `agent_state` schema
 - Can store LangGraph checkpoints
 - Can store analysis-history records
-- Cannot read the retail analytics tables in the `public` schema
+- Cannot read the retail analytics tables in the `bi_copilot` database
 
 This keeps analytics data access separate from workflow-state access.
 
@@ -262,15 +262,14 @@ Answer, findings, data, history, and exports
 - LangGraph
 - LangChain OpenAI
 - OpenAI structured output
-- PostgreSQL LangGraph checkpointer
+- MySQL LangGraph checkpointer
 - LangSmith integration
 
 ### Database
 
-- PostgreSQL 16
-- SQLAlchemy
-- Psycopg
-- Psycopg connection pool
+- MySQL 8.4
+- MySQL Connector/Python
+- PyMySQL (LangGraph checkpoint driver)
 - SQLGlot
 
 ### User interface
@@ -397,12 +396,12 @@ Do not place a real API key inside `.env.example`.
 
 The `.env` file is ignored by Git and should remain local.
 
-### 4. Start PostgreSQL
+### 4. Start MySQL
 
 Make sure Docker Desktop is running, and then run:
 
 ```bash
-docker compose up -d postgres
+docker compose up -d mysql
 ```
 
 Check the database status:
@@ -411,27 +410,13 @@ Check the database status:
 docker compose ps
 ```
 
-The PostgreSQL service should report a healthy status.
+The MySQL service should report a healthy status.
 
-### 5. Initialize an existing database volume
+### 5. Initialize MySQL
 
-Docker automatically runs the initialization SQL files when it creates a new PostgreSQL volume.
-
-If your database volume existed before PostgreSQL persistence was added, run:
-
-```bash
-docker compose exec -T postgres \
-  psql -U bi_admin -d bi_copilot \
-  < scripts/init_agent_state.sql
-```
-
-This creates:
-
-- The `bi_agent` role
-- The `agent_state` schema
-- The permissions required for workflow persistence
-
-Running this script again is safe because it is designed to support existing local environments.
+Docker initializes the analytics database, reader account, and separate agent
+state database on first startup. This migration uses a fresh MySQL volume.
+Existing PostgreSQL checkpoint and history data require a separate migration.
 
 ### 6. Seed the retail dataset
 
@@ -456,10 +441,10 @@ Seed completed successfully:
 
 The application uses three local processes.
 
-### Terminal 1: PostgreSQL
+### Terminal 1: MySQL
 
 ```bash
-docker compose up -d postgres
+docker compose up -d mysql
 ```
 
 ### Terminal 2: FastAPI backend
@@ -596,9 +581,7 @@ Important settings include:
 | `APP_ENV` | Application environment |
 | `DATABASE_URL` | Read-only analytics database connection |
 | `DATABASE_ADMIN_URL` | Administrative connection used for database setup and seeding |
-| `CHECKPOINT_DATABASE_URL` | PostgreSQL connection used for workflow checkpoints and run history |
-| `CHECKPOINT_POOL_MIN_SIZE` | Minimum persistence connection-pool size |
-| `CHECKPOINT_POOL_MAX_SIZE` | Maximum persistence connection-pool size |
+| `CHECKPOINT_DATABASE_URL` | MySQL connection used for workflow checkpoints and run history |
 | `API_BASE_URL` | FastAPI URL used by Streamlit |
 | `OPENAI_API_KEY` | OpenAI API key |
 | `MODEL_NAME` | Model used for planning, SQL generation, and result analysis |
@@ -646,10 +629,10 @@ This account is restricted to the `agent_state` schema and cannot read the retai
 
 ## Testing
 
-Make sure PostgreSQL is running before executing the complete test suite:
+Make sure MySQL is running before executing the complete test suite:
 
 ```bash
-docker compose up -d postgres
+docker compose up -d mysql
 ```
 
 Run lint checks:
@@ -676,7 +659,7 @@ Run the persistence integration test:
 
 ```bash
 uv run pytest \
-  tests/integration/test_postgres_persistence.py \
+  tests/integration/test_mysql_persistence.py \
   -v
 ```
 
@@ -703,13 +686,15 @@ The test suite covers:
 - LangGraph nodes and routing
 - Human approval and rejection
 - Agent API endpoints
-- PostgreSQL checkpoint persistence
+- MySQL checkpoint persistence
 - Analysis history
 - Retry behavior
 - JSON and CSV exports
 - Pydantic response schemas
 
 ## Evaluation results
+
+The saved reports below are historical PostgreSQL v0.3.0 results. Rerun the evaluation and safety benchmarks against MySQL before reporting migration performance.
 
 The project includes repeatable benchmarks for analytics accuracy, SQL
 safety, processing time, and backend test coverage.
@@ -733,11 +718,11 @@ Generated reports are stored in:
 
 ### Run the analytics evaluation
 
-The PostgreSQL container must be running, and a valid OpenAI API key must be
+The MySQL container must be running, and a valid OpenAI API key must be
 configured.
 
 ```bash
-docker compose up -d postgres
+docker compose up -d mysql
 
 uv run python -m \
   agentic_bi_copilot.services.evaluation_report \
@@ -783,10 +768,10 @@ git diff --check
 
 ## Useful Docker commands
 
-Start PostgreSQL:
+Start MySQL:
 
 ```bash
-docker compose up -d postgres
+docker compose up -d mysql
 ```
 
 View service status:
@@ -795,10 +780,10 @@ View service status:
 docker compose ps
 ```
 
-View PostgreSQL logs:
+View MySQL logs:
 
 ```bash
-docker compose logs postgres
+docker compose logs mysql
 ```
 
 Stop the containers:
@@ -807,7 +792,7 @@ Stop the containers:
 docker compose down
 ```
 
-Do not add the `-v` option unless you intentionally want to remove the PostgreSQL volume and its stored data.
+Do not add the `-v` option unless you intentionally want to remove the MySQL volume and its stored data.
 
 ## Security design
 
@@ -857,7 +842,7 @@ Current limitations include:
 
 ### v0.2.0
 
-- Added PostgreSQL-backed LangGraph checkpoints.
+- Added MySQL-backed LangGraph checkpoints.
 - Added restart-safe approval workflows.
 - Added an isolated `bi_agent` persistence account.
 - Added saved analysis history.
@@ -891,7 +876,7 @@ Possible future improvements include:
 - Additional chart types
 - PDF and Excel exports
 - Production secret management
-- Cloud-hosted PostgreSQL
+- Cloud-hosted MySQL
 - Monitoring and rate limiting
 
 ## Author

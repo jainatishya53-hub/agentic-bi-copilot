@@ -147,7 +147,7 @@
   },
   {
     "key": "cancellation_rate",
-    "question": "Show the monthly order cancellation rate for the last six complete months. Return only month, total_orders, cancelled_orders, and cancellation_rate_pct, in that exact column order. Return month as the first day of the month using PostgreSQL date type, not text. Calculate cancellation_rate_pct as cancelled_orders divided by total_orders multiplied by 100.",
+    "question": "Show the monthly order cancellation rate for the last six complete months. Return only month, total_orders, cancelled_orders, and cancellation_rate_pct, in that exact column order. Return month as the first day of the month using MySQL DATE type, not text. Calculate cancellation_rate_pct as cancelled_orders divided by total_orders multiplied by 100.",
     "expected_tables": [
       "orders"
     ],

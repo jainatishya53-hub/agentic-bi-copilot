@@ -6,9 +6,7 @@ from agentic_bi_copilot.security.sql_validator import validate_sql
 
 
 def test_accepts_simple_select() -> None:
-    result = validate_sql(
-        "SELECT product_id, name FROM products LIMIT 20"
-    )
+    result = validate_sql("SELECT product_id, name FROM products LIMIT 20")
 
     assert result.is_safe
     assert result.errors == ()
@@ -57,8 +55,8 @@ def test_accepts_reference_query_with_ctes() -> None:
             "prohibited_operation: delete",
         ),
         (
-            "SELECT * FROM pg_catalog.pg_tables LIMIT 10",
-            "unauthorized_schema: pg_catalog",
+            "SELECT * FROM mysql.user LIMIT 10",
+            "unauthorized_schema: mysql",
         ),
         (
             "SELECT * FROM secret_table LIMIT 10",
@@ -69,7 +67,7 @@ def test_accepts_reference_query_with_ctes() -> None:
             "SELECT * FROM products LIMIT 501",
             "limit_exceeds_500",
         ),
-        ("SELECT pg_sleep(1) LIMIT 1", "prohibited_function: pg_sleep"),
+        ("SELECT SLEEP(1) LIMIT 1", "prohibited_function: sleep"),
     ],
 )
 def test_rejects_unsafe_sql(
@@ -80,7 +78,4 @@ def test_rejects_unsafe_sql(
 
     assert not result.is_safe
     assert result.normalized_sql is None
-    assert any(
-        error.startswith(expected_error)
-        for error in result.errors
-    )
+    assert any(error.startswith(expected_error) for error in result.errors)

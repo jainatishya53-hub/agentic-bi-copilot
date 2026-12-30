@@ -1,17 +1,15 @@
 import calendar
 import random
+from dataclasses import astuple, fields
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
 from dotenv import dotenv_values
 from faker import Faker
-from sqlalchemy import create_engine, func, select, text
-from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session
 
+from agentic_bi_copilot.database.connection import connect_mysql
 from agentic_bi_copilot.database.models import (
-    Base,
     Customer,
     MonthlyTarget,
     Order,
@@ -75,13 +73,13 @@ DISCOUNT_FACTORS = (
     "0.90",
 )
 
-DATABASE_MODELS = (
-    Region,
-    Customer,
-    Product,
-    Order,
-    OrderItem,
-    MonthlyTarget,
+DATABASE_TABLES = (
+    ("regions", Region),
+    ("customers", Customer),
+    ("products", Product),
+    ("orders", Order),
+    ("order_items", OrderItem),
+    ("monthly_targets", MonthlyTarget),
 )
 
 
@@ -507,89 +505,31 @@ def get_admin_database_url() -> str:
     return database_url
 
 
-def recreate_tables(
-    engine: Engine,
-) -> None:
-    Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
-
-
-def grant_reader_permissions(
-    engine: Engine,
-) -> None:
-    table_permission_sql = "GRANT SELECT ON ALL TABLES IN SCHEMA public TO bi_reader"
-
-    sequence_permission_sql = (
-        "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO bi_reader"
-    )
-
-    with engine.begin() as connection:
-        connection.execute(text(table_permission_sql))
-
-        connection.execute(text(sequence_permission_sql))
-
-
-def save_seed_data(
-    engine: Engine,
-    regions: list[Region],
-    customers: list[Customer],
-    products: list[Product],
-    orders: list[Order],
-    order_items: list[OrderItem],
-    monthly_targets: list[MonthlyTarget],
-) -> None:
-    with Session(engine) as session:
-        session.add_all(regions)
-        session.add_all(products)
-        session.flush()
-
-        session.add_all(customers)
-        session.add_all(monthly_targets)
-        session.flush()
-
-        session.add_all(orders)
-        session.flush()
-
-        session.add_all(order_items)
-        session.commit()
-
-
-def print_table_counts(
-    engine: Engine,
-) -> None:
-    print("Seed completed successfully:")
-
-    with Session(engine) as session:
-        for model in DATABASE_MODELS:
-            row_count = session.scalar(select(func.count()).select_from(model))
-
-            print(f"  {model.__tablename__}: {row_count}")
-
-
 def main() -> None:
-    database_url = get_admin_database_url()
-
-    engine = create_engine(
-        database_url,
-        pool_pre_ping=True,
-    )
-
-    try:
+    with (
+        connect_mysql(get_admin_database_url()) as connection,
+        connection.cursor() as cursor,
+    ):
         print("Recreating the six synthetic retail tables...")
+        for table, _ in reversed(DATABASE_TABLES):
+            cursor.execute(f"DROP TABLE IF EXISTS `{table}`")
+        schema = Path(__file__).with_name("retail_schema.sql").read_text()
+        for statement in schema.split(";"):
+            if statement.strip():
+                cursor.execute(statement)
 
-        recreate_tables(engine)
-        grant_reader_permissions(engine)
-
-        seed_data = build_seed_data()
-
-        save_seed_data(
-            engine,
-            *seed_data,
-        )
-
-        print_table_counts(engine)
-    finally:
-        engine.dispose()
+        for (table, model), rows in zip(DATABASE_TABLES, build_seed_data()):
+            columns = ", ".join(f"`{field.name}`" for field in fields(model))
+            placeholders = ", ".join(["%s"] * len(fields(model)))
+            cursor.executemany(
+                f"INSERT INTO `{table}` ({columns}) VALUES ({placeholders})",
+                [astuple(row) for row in rows],
+            )
+        connection.commit()
+        print("Seed completed successfully:")
+        for table, _ in DATABASE_TABLES:
+            cursor.execute(f"SELECT COUNT(*) FROM `{table}`")
+            print(f"  {table}: {cursor.fetchone()[0]}")
 
 
 if __name__ == "__main__":

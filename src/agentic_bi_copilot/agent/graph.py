@@ -5,7 +5,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from agentic_bi_copilot.agent import nodes
-from agentic_bi_copilot.agent.persistence import get_postgres_checkpointer
+from agentic_bi_copilot.agent.persistence import get_mysql_checkpointer
 from agentic_bi_copilot.agent.state import AgentState
 
 
@@ -91,7 +91,7 @@ def build_agent_graph(
 
 @lru_cache
 def get_agent_graph():
-    """Return the application graph with PostgreSQL persistence."""
+    """Return the application graph with MySQL persistence."""
 
-    checkpointer = get_postgres_checkpointer()
+    checkpointer = get_mysql_checkpointer()
     return build_agent_graph(checkpointer=checkpointer)

@@ -1,9 +1,6 @@
 from dataclasses import dataclass
 
-from sqlalchemy import inspect
-from sqlalchemy.engine.reflection import Inspector
-
-from agentic_bi_copilot.database.connection import get_engine
+from agentic_bi_copilot.database.connection import database_connection
 from agentic_bi_copilot.security.sql_validator import ALLOWED_TABLES
 
 TABLE_DESCRIPTIONS = {
@@ -60,137 +57,63 @@ class TableRelationship:
     target_column: str
 
 
-def get_inspector() -> Inspector:
-    """Create a SQLAlchemy database inspector."""
-
-    return inspect(get_engine())
-
-
 def list_tables() -> tuple[str, ...]:
-    """Return the allowed tables that exist in the database."""
-
-    inspector = get_inspector()
-    database_tables = set(inspector.get_table_names(schema="public"))
-
-    allowed_database_tables = database_tables & ALLOWED_TABLES
-
-    return tuple(sorted(allowed_database_tables))
+    """Return approved tables visible in the current database."""
+    with database_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()"
+        )
+        return tuple(sorted({row[0] for row in cursor.fetchall()} & ALLOWED_TABLES))
 
 
 def _normalize_table_name(table_name: str) -> str:
-    """Clean a table name before checking it."""
-
     return table_name.strip().lower()
 
 
-def _get_primary_key_columns(
-    inspector: Inspector,
-    table_name: str,
-) -> set[str]:
-    """Return the primary-key columns for a table."""
-
-    primary_key = inspector.get_pk_constraint(
-        table_name,
-        schema="public",
-    )
-
-    return set(primary_key.get("constrained_columns") or ())
-
-
-def _get_columns(
-    inspector: Inspector,
-    table_name: str,
-    primary_key_columns: set[str],
-) -> tuple[ColumnSchema, ...]:
-    """Build the column descriptions for a table."""
-
-    database_columns = inspector.get_columns(
-        table_name,
-        schema="public",
-    )
-
-    return tuple(
-        ColumnSchema(
-            name=column["name"],
-            data_type=str(column["type"]),
-            nullable=bool(column["nullable"]),
-            primary_key=column["name"] in primary_key_columns,
-        )
-        for column in database_columns
-    )
-
-
 def get_table_schema(table_name: str) -> TableSchema:
-    """Return the schema of one allowed table."""
-
     normalized_name = _normalize_table_name(table_name)
-
     if normalized_name not in ALLOWED_TABLES:
         raise ValueError(f"Table is not allowed: {table_name}")
-
-    if normalized_name not in list_tables():
+    with (
+        database_connection() as connection,
+        connection.cursor(dictionary=True) as cursor,
+    ):
+        cursor.execute(
+            """SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY
+            FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s
+            ORDER BY ORDINAL_POSITION""",
+            (normalized_name,),
+        )
+        columns = tuple(
+            ColumnSchema(
+                row["COLUMN_NAME"],
+                row["COLUMN_TYPE"],
+                row["IS_NULLABLE"] == "YES",
+                row["COLUMN_KEY"] == "PRI",
+            )
+            for row in cursor.fetchall()
+        )
+    if not columns:
         raise ValueError(f"Table does not exist: {table_name}")
-
-    inspector = get_inspector()
-    primary_key_columns = _get_primary_key_columns(
-        inspector,
-        normalized_name,
-    )
-    columns = _get_columns(
-        inspector,
-        normalized_name,
-        primary_key_columns,
-    )
-
-    return TableSchema(
-        name=normalized_name,
-        description=TABLE_DESCRIPTIONS[normalized_name],
-        columns=columns,
-    )
+    return TableSchema(normalized_name, TABLE_DESCRIPTIONS[normalized_name], columns)
 
 
 def get_table_relationships() -> tuple[TableRelationship, ...]:
-    """Return relationships between allowed tables."""
-
-    inspector = get_inspector()
-    relationships: list[TableRelationship] = []
-
-    for source_table in list_tables():
-        foreign_keys = inspector.get_foreign_keys(
-            source_table,
-            schema="public",
+    with database_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME,
+                      REFERENCED_COLUMN_NAME
+               FROM information_schema.KEY_COLUMN_USAGE
+               WHERE TABLE_SCHEMA = DATABASE()
+                 AND REFERENCED_TABLE_SCHEMA = DATABASE()
+               ORDER BY TABLE_NAME, COLUMN_NAME"""
         )
-
-        for foreign_key in foreign_keys:
-            target_table = foreign_key["referred_table"]
-
-            if target_table not in ALLOWED_TABLES:
-                continue
-
-            source_columns = foreign_key["constrained_columns"]
-            target_columns = foreign_key["referred_columns"]
-
-            for source_column, target_column in zip(
-                source_columns,
-                target_columns,
-            ):
-                relationship = TableRelationship(
-                    source_table=source_table,
-                    source_column=source_column,
-                    target_table=target_table,
-                    target_column=target_column,
-                )
-                relationships.append(relationship)
-
-    return tuple(
-        sorted(
-            relationships,
-            key=lambda relationship: (
-                relationship.source_table,
-                relationship.source_column,
-            ),
+        return tuple(
+            TableRelationship(*row)
+            for row in cursor.fetchall()
+            if row[0] in ALLOWED_TABLES and row[2] in ALLOWED_TABLES
         )
-    )
 
 
 def _select_tables(
@@ -278,7 +201,7 @@ def build_schema_context(
     )
 
     lines = [
-        "Database dialect: PostgreSQL",
+        "Database dialect: MySQL",
         "",
         "Business rules:",
     ]

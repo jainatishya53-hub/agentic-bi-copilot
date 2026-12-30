@@ -1,7 +1,7 @@
 [project]
 name = "agentic-bi-copilot"
 version = "0.1.0"
-description = "A safe, human-approved agentic analytics copilot for PostgreSQL retail data"
+description = "A safe, human-approved agentic analytics copilot for MySQL retail data"
 readme = "README.md"
 authors = [
     { name = "Atishya Jain", email = "jainatishya53@gmail.com" }
@@ -12,15 +12,14 @@ dependencies = [
     "fastapi[standard]>=0.141.1",
     "httpx>=0.28.1",
     "langgraph>=1.2.11",
-    "langgraph-checkpoint-postgres>=3.1.2",
+    "langgraph-checkpoint-mysql[pymysql]>=3.0.0",
     "langsmith>=0.11.0",
     "openai>=2.0.0",
     "pandas>=3.0.5",
     "plotly>=6.9.0",
-    "psycopg[binary,pool]>=3.3.4",
+    "mysql-connector-python>=9.0",
     "pydantic-settings>=2.15.0",
     "python-dotenv>=1.2.2",
-    "sqlalchemy>=2.0.52",
     "sqlglot>=30.17.0",
     "streamlit>=1.61.1",
 ]
